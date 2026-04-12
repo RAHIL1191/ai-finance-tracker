@@ -49,6 +49,25 @@ class TransactionCreate(BaseModel):
     date: Optional[str] = None
     notes: Optional[str] = None
     tags: List[str] = []
+    account_id: Optional[str] = None
+
+class AccountCreate(BaseModel):
+    name: str
+    institution: str = ""
+    type: str = "checking"
+    balance: float = 0.0
+    currency: str = "CAD"
+    color: str = "#2563eb"
+    notes: str = ""
+
+class AccountUpdate(BaseModel):
+    name: Optional[str] = None
+    institution: Optional[str] = None
+    type: Optional[str] = None
+    balance: Optional[float] = None
+    currency: Optional[str] = None
+    color: Optional[str] = None
+    notes: Optional[str] = None
 
 class TransactionUpdate(BaseModel):
     amount: Optional[float] = None
@@ -453,6 +472,119 @@ async def send_email_digest(user: dict = Depends(get_current_user)):
 
 
 
+
+# ─── ACCOUNT ROUTES ────────────────────────────────────────────────────────────
+
+@api_router.get("/accounts")
+async def list_accounts(user: dict = Depends(get_current_user)):
+    accounts = await db.accounts.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", 1).to_list(100)
+    for acc in accounts:
+        acc["tx_count"] = await db.transactions.count_documents({"user_id": user["user_id"], "account_id": acc["account_id"]})
+    return {"accounts": accounts}
+
+@api_router.post("/accounts")
+async def create_account(body: AccountCreate, user: dict = Depends(get_current_user)):
+    now_str = datetime.now(timezone.utc).isoformat()
+    doc = {
+        "account_id": f"acc_{uuid.uuid4().hex[:12]}",
+        "user_id": user["user_id"],
+        **body.dict(),
+        "last_updated": now_str,
+        "created_at": now_str,
+    }
+    await db.accounts.insert_one(doc)
+    doc.pop("_id", None)
+    doc["tx_count"] = 0
+    return doc
+
+@api_router.patch("/accounts/{account_id}")
+async def update_account(account_id: str, body: AccountUpdate, user: dict = Depends(get_current_user)):
+    updates = {k: v for k, v in body.dict().items() if v is not None}
+    updates["last_updated"] = datetime.now(timezone.utc).isoformat()
+    await db.accounts.update_one({"account_id": account_id, "user_id": user["user_id"]}, {"$set": updates})
+    doc = await db.accounts.find_one({"account_id": account_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(404, "Account not found")
+    doc["tx_count"] = await db.transactions.count_documents({"user_id": user["user_id"], "account_id": account_id})
+    return doc
+
+@api_router.delete("/accounts/{account_id}")
+async def delete_account(account_id: str, user: dict = Depends(get_current_user)):
+    await db.accounts.delete_one({"account_id": account_id, "user_id": user["user_id"]})
+    return {"success": True}
+
+
+# ─── CASHFLOW ROUTE ─────────────────────────────────────────────────────────────
+
+@api_router.get("/cashflow")
+async def get_cashflow(
+    months: int = 12,
+    calendar_month: Optional[str] = None,
+    user: dict = Depends(get_current_user)
+):
+    now = datetime.now(timezone.utc)
+    monthly_data = []
+
+    for i in range(months - 1, -1, -1):
+        m = now.month - i
+        y = now.year
+        while m <= 0:
+            m += 12
+            y -= 1
+        month_start = datetime(y, m, 1, tzinfo=timezone.utc)
+        month_end = datetime(y + 1, 1, 1, tzinfo=timezone.utc) if m == 12 else datetime(y, m + 1, 1, tzinfo=timezone.utc)
+        txns = await db.transactions.find({
+            "user_id": user["user_id"], "status": "confirmed",
+            "date": {"$gte": month_start.isoformat(), "$lt": month_end.isoformat()}
+        }, {"_id": 0}).to_list(5000)
+        income = sum(t["amount"] for t in txns if t.get("type") == "credit")
+        expense = sum(t["amount"] for t in txns if t.get("type") == "debit")
+        monthly_data.append({
+            "month": f"{y}-{m:02d}",
+            "label": month_start.strftime("%b"),
+            "full_label": month_start.strftime("%B %Y"),
+            "income": round(income, 2),
+            "expense": round(expense, 2),
+            "net": round(income - expense, 2),
+        })
+
+    if calendar_month:
+        try:
+            cal_y, cal_m = int(calendar_month[:4]), int(calendar_month[5:7])
+        except Exception:
+            cal_y, cal_m = now.year, now.month
+    else:
+        cal_y, cal_m = now.year, now.month
+
+    cal_start = datetime(cal_y, cal_m, 1, tzinfo=timezone.utc)
+    cal_end = datetime(cal_y + 1, 1, 1, tzinfo=timezone.utc) if cal_m == 12 else datetime(cal_y, cal_m + 1, 1, tzinfo=timezone.utc)
+    cal_txns = await db.transactions.find({
+        "user_id": user["user_id"], "status": "confirmed",
+        "date": {"$gte": cal_start.isoformat(), "$lt": cal_end.isoformat()}
+    }, {"_id": 0}).to_list(5000)
+
+    daily: Dict[str, Dict[str, float]] = {}
+    for t in cal_txns:
+        day = t.get("date", "")[:10]
+        if not day:
+            continue
+        if day not in daily:
+            daily[day] = {"income": 0.0, "expense": 0.0}
+        if t.get("type") == "credit":
+            daily[day]["income"] += t["amount"]
+        else:
+            daily[day]["expense"] += t["amount"]
+    for day in daily:
+        daily[day] = {k: round(v, 2) for k, v in daily[day].items()}
+
+    return {
+        "monthly": monthly_data,
+        "daily": daily,
+        "calendar_month_label": cal_start.strftime("%B %Y"),
+        "calendar_year_month": cal_start.strftime("%Y-%m"),
+    }
+
+
 @api_router.post("/auth/session")
 async def create_session(request: Request, response: Response):
     body = await request.json()
@@ -516,6 +648,7 @@ async def list_transactions(
     status: Optional[str] = None, type: Optional[str] = None,
     category: Optional[str] = None, search: Optional[str] = None,
     start_date: Optional[str] = None, end_date: Optional[str] = None,
+    account_id: Optional[str] = None,
     user: dict = Depends(get_current_user)
 ):
     query = {"user_id": user["user_id"]}
@@ -525,6 +658,8 @@ async def list_transactions(
         query["type"] = type
     if category:
         query["category"] = category
+    if account_id:
+        query["account_id"] = account_id
     if search:
         query["$or"] = [
             {"description": {"$regex": search, "$options": "i"}},

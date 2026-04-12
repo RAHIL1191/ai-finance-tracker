@@ -95,6 +95,14 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="accounts"
+        options={{
+          title: 'Accounts',
+          tabBarIcon: ({ focused, color }) => <TabBarIcon name={focused ? 'wallet' : 'wallet-outline'} focused={focused} color={color} />,
+          headerTitle: 'Accounts',
+        }}
+      />
+      <Tabs.Screen
         name="bills"
         options={{
           title: 'Bills',
