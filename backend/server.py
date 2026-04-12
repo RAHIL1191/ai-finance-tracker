@@ -345,9 +345,7 @@ async def create_session(request: Request, response: Response):
             "notifications": {"email": True, "bill_reminders": True, "weekly_report": False, "anomaly_alerts": True},
             "created_at": datetime.now(timezone.utc)
         }
-        await db.users.insert_one({**user, "_id": None})
-        await db.users.update_one({"user_id": user_id}, {"$unset": {"_id": ""}})
-        await db.users.insert_one(user)
+        await db.users.insert_one({k: v for k, v in user.items()})
         await seed_demo_data(user_id)
     else:
         user_id = user["user_id"]

@@ -93,9 +93,6 @@ export default function AnalyticsScreen() {
                       donut
                       innerRadius={55}
                       radius={80}
-                      showText
-                      textColor={colors.text}
-                      textSize={12}
                       centerLabelComponent={() => (
                         <View style={{ alignItems: 'center' }}>
                           <Text style={[{ fontSize: 12, fontWeight: '700', color: colors.text }]}>{formatCAD(totalSpend)}</Text>
