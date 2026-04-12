@@ -9,6 +9,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { apiGet, apiPost, apiPatch, apiDelete } from '../../utils/api';
 import { formatCAD, formatDate, daysUntil } from '../../utils/formatters';
+import { useNotifications } from '../../hooks/useNotifications';
+import NotificationBanner from '../../components/NotificationBanner';
 
 interface Bill {
   bill_id: string; name: string; category: string; amount: number;
@@ -31,13 +33,32 @@ export default function BillsScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [activeFilter, setActiveFilter] = useState<string>('all');
 
+  const {
+    inAppNotifs,
+    dismissNotif,
+    requestPermissions,
+    scheduleBillNotification,
+  } = useNotifications();
+
+  // Request notification permissions on mount
+  useEffect(() => {
+    requestPermissions();
+  }, [requestPermissions]);
+
   const fetchBills = useCallback(async () => {
     try {
       const res = await apiGet('/api/bills');
-      setBills(res.bills || []);
+      const fetchedBills: Bill[] = res.bills || [];
+      setBills(fetchedBills);
+      // Schedule in-app alerts for upcoming bills due within 3 days
+      fetchedBills.forEach(bill => {
+        if (bill.status === 'upcoming' || bill.status === 'overdue') {
+          scheduleBillNotification(bill.name, bill.amount, bill.due_date, bill.bill_id);
+        }
+      });
     } catch (e) { console.error(e); }
     finally { setLoading(false); setRefreshing(false); }
-  }, []);
+  }, [scheduleBillNotification]);
 
   useEffect(() => { fetchBills(); }, [fetchBills]);
 
@@ -72,6 +93,8 @@ export default function BillsScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['left', 'right']}>
+      {/* In-app notification banners */}
+      <NotificationBanner notifications={inAppNotifs} onDismiss={dismissNotif} />
       {/* Summary Row */}
       <View style={styles.summaryRow}>
         {[

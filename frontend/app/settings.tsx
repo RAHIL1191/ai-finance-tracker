@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
-import { apiPatch } from '../utils/api';
+import { apiPatch, apiPost } from '../utils/api';
 
 export default function SettingsScreen() {
   const { colors, mode, setMode } = useTheme();
@@ -19,6 +19,7 @@ export default function SettingsScreen() {
     email: true, bill_reminders: true, weekly_report: false, anomaly_alerts: true
   });
   const [saving, setSaving] = useState(false);
+  const [sendingDigest, setSendingDigest] = useState(false);
   const [activeTab, setActiveTab] = useState<'profile' | 'notifications' | 'ai'>('profile');
 
   const savePreferences = async (updates: any) => {
@@ -34,6 +35,17 @@ export default function SettingsScreen() {
     const updated = { ...notifications, [key]: value };
     setNotifications(updated);
     await savePreferences({ notifications: updated });
+  };
+
+  const handleSendDigest = async () => {
+    setSendingDigest(true);
+    try {
+      const res = await apiPost('/api/email/digest', {});
+      Alert.alert('✅ Digest Sent', res.message || `Weekly digest sent to ${user?.email}`);
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'Failed to send digest. Please try again.');
+    }
+    setSendingDigest(false);
   };
 
   const handleSaveAIModel = async () => {
@@ -172,6 +184,29 @@ export default function SettingsScreen() {
                 />
               </View>
             ))}
+
+            {/* Send weekly digest manually */}
+            <View style={[styles.digestBox, { backgroundColor: colors.primaryLight, borderColor: colors.primary + '40' }]}>
+              <View style={styles.digestInfo}>
+                <Ionicons name="mail" size={18} color={colors.primary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.notifLabel, { color: colors.text }]}>Send Weekly Digest Now</Text>
+                  <Text style={[styles.notifDesc, { color: colors.textSecondary }]}>
+                    Sends your spending summary to {user?.email}
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                testID="send-digest-btn"
+                style={[styles.digestBtn, { backgroundColor: colors.primary, opacity: sendingDigest ? 0.7 : 1 }]}
+                onPress={handleSendDigest}
+                disabled={sendingDigest}
+              >
+                {sendingDigest
+                  ? <ActivityIndicator color="#fff" size="small" />
+                  : <Text style={styles.digestBtnText}>Send</Text>}
+              </TouchableOpacity>
+            </View>
           </View>
         )}
 
@@ -255,6 +290,14 @@ const styles = StyleSheet.create({
   notifInfo: { flex: 1 },
   notifLabel: { fontSize: 15, fontWeight: '500' },
   notifDesc: { fontSize: 12, marginTop: 2 },
+  digestBox: {
+    borderRadius: 14, borderWidth: 1, padding: 14, marginTop: 12, gap: 10,
+  },
+  digestInfo: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  digestBtn: {
+    alignSelf: 'flex-end', borderRadius: 10, paddingHorizontal: 18, paddingVertical: 10, minWidth: 70, alignItems: 'center',
+  },
+  digestBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   aiNote: { flexDirection: 'row', gap: 8, borderRadius: 12, padding: 12, alignItems: 'flex-start', marginBottom: 4 },
   aiNoteText: { fontSize: 13, flex: 1, lineHeight: 18 },
   fieldLabel: { fontSize: 12, fontWeight: '600', letterSpacing: 0.5, marginBottom: 6, marginTop: 12 },

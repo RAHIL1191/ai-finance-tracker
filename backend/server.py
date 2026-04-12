@@ -4,7 +4,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone, timedelta
-import os, uuid, json, logging, httpx
+import os, uuid, json, logging, httpx, asyncio, resend
 from pathlib import Path
 from dotenv import load_dotenv
 from emergentintegrations.llm.chat import LlmChat, UserMessage
@@ -17,6 +17,11 @@ DB_NAME = os.environ['DB_NAME']
 EMERGENT_LLM_KEY = os.environ.get('EMERGENT_LLM_KEY', '')
 AI_MODEL = os.environ.get('AI_MODEL', 'gpt-5.2')
 AI_PROVIDER = os.environ.get('AI_PROVIDER', 'openai')
+RESEND_API_KEY = os.environ.get('RESEND_API_KEY', '')
+SENDER_EMAIL = os.environ.get('SENDER_EMAIL', 'onboarding@resend.dev')
+
+if RESEND_API_KEY:
+    resend.api_key = RESEND_API_KEY
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
@@ -315,7 +320,138 @@ async def seed_demo_data(user_id: str):
             "created_at": datetime.now(timezone.utc)
         })
 
-# ─── AUTH ROUTES ───────────────────────────────────────────────────────────────
+# ─── EMAIL HELPERS ─────────────────────────────────────────────────────────────
+
+def generate_digest_html(user_name: str, total_spent: float, top_cats: list, bills: list, budgets: list, week_str: str) -> str:
+    cat_rows = "".join([
+        f'<tr><td style="padding:8px 0;color:#374151;">{cat}</td>'
+        f'<td style="padding:8px 0;text-align:right;font-weight:600;color:#111827;">${amt:.2f} CAD</td></tr>'
+        for cat, amt in top_cats
+    ]) if top_cats else ""
+
+    bill_rows = "".join([
+        f'<tr><td style="padding:8px 0;color:#374151;">{b["name"]}</td>'
+        f'<td style="padding:8px 0;text-align:right;color:#EF4444;">${b["amount"]:.2f} CAD</td>'
+        f'<td style="padding:8px 0;text-align:right;color:#6B7280;">{b.get("due_date","")}</td></tr>'
+        for b in bills[:5]
+    ]) if bills else ""
+
+    budget_bars = ""
+    for b in budgets[:5]:
+        pct = min(100, (b.get('current_spend', 0) / max(b.get('monthly_limit', 1), 0.01)) * 100)
+        bar_color = '#EF4444' if pct >= 90 else '#F59E0B' if pct >= 75 else '#10B981'
+        budget_bars += (
+            f'<div style="margin-bottom:12px;">'
+            f'<div style="display:flex;justify-content:space-between;margin-bottom:4px;">'
+            f'<span style="color:#374151;">{b["category"]}</span>'
+            f'<span style="color:#6B7280;">${b.get("current_spend",0):.2f} / ${b["monthly_limit"]:.2f}</span></div>'
+            f'<div style="background:#E5E7EB;border-radius:4px;height:8px;">'
+            f'<div style="background:{bar_color};border-radius:4px;height:8px;width:{pct:.0f}%;"></div></div></div>'
+        )
+
+    cats_section = f'''<div style="padding:0 24px 20px;">
+      <h2 style="font-size:16px;font-weight:700;color:#111827;margin:0 0 12px;">Top Spending Categories</h2>
+      <table style="width:100%;border-collapse:collapse;">{cat_rows}</table></div>''' if cat_rows else ""
+
+    bills_section = f'''<div style="padding:0 24px 20px;">
+      <h2 style="font-size:16px;font-weight:700;color:#111827;margin:0 0 12px;">⏰ Upcoming Bills</h2>
+      <table style="width:100%;border-collapse:collapse;">{bill_rows}</table></div>''' if bill_rows else ""
+
+    budget_section = f'''<div style="padding:0 24px 20px;">
+      <h2 style="font-size:16px;font-weight:700;color:#111827;margin:0 0 12px;">📈 Budget Status</h2>
+      {budget_bars}</div>''' if budget_bars else ""
+
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F3F4F6;margin:0;padding:20px;">
+<div style="max-width:600px;margin:0 auto;background:white;border-radius:16px;overflow:hidden;box-shadow:0 4px 6px rgba(0,0,0,0.05);">
+<div style="background:linear-gradient(135deg,#1d4ed8,#2563eb);padding:32px 24px;text-align:center;">
+  <h1 style="color:white;margin:0;font-size:28px;font-weight:700;">📊 FinSight</h1>
+  <p style="color:rgba(255,255,255,0.85);margin:8px 0 0;font-size:15px;">Weekly Spending Summary · {week_str}</p></div>
+<div style="padding:24px 24px 0;">
+  <p style="font-size:16px;color:#111827;margin:0;">Hi {user_name}! 👋</p>
+  <p style="color:#6B7280;margin:8px 0 0;">Here's your weekly financial overview.</p></div>
+<div style="margin:20px 24px;background:#EFF6FF;border-radius:12px;padding:20px;text-align:center;">
+  <p style="color:#2563eb;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;margin:0 0 8px;">Total Spent This Week</p>
+  <p style="color:#111827;font-size:36px;font-weight:700;margin:0;">${total_spent:.2f} <span style="font-size:16px;font-weight:500;color:#6B7280;">CAD</span></p></div>
+{cats_section}{bills_section}{budget_section}
+<div style="margin:24px;padding:16px;background:#F9FAFB;border-radius:12px;text-align:center;">
+  <p style="color:#6B7280;font-size:13px;margin:0;">Powered by <strong>FinSight</strong> · Your Canadian Finance Companion 🇨🇦</p>
+  <p style="color:#9CA3AF;font-size:12px;margin:8px 0 0;">You're receiving this because weekly reports are enabled in your settings.</p>
+</div></div></body></html>"""
+
+
+async def send_digest_for_user(user: dict):
+    """Build and send a weekly digest email for a single user."""
+    if not RESEND_API_KEY:
+        raise ValueError("Resend API key not configured")
+    now = datetime.now(timezone.utc)
+    week_start = (now - timedelta(days=7)).isoformat()
+    txns = await db.transactions.find({
+        "user_id": user["user_id"], "type": "debit", "status": "confirmed",
+        "date": {"$gte": week_start}
+    }, {"_id": 0}).to_list(200)
+    total_spent = sum(t["amount"] for t in txns)
+    by_cat: Dict[str, float] = {}
+    for t in txns:
+        cat = t.get("category", "Other")
+        by_cat[cat] = by_cat.get(cat, 0) + t["amount"]
+    top_cats = sorted(by_cat.items(), key=lambda x: x[1], reverse=True)[:5]
+    bills = await db.bills.find({
+        "user_id": user["user_id"], "status": "upcoming",
+        "due_date": {"$gte": now.strftime("%Y-%m-%d"), "$lte": (now + timedelta(days=14)).strftime("%Y-%m-%d")}
+    }, {"_id": 0}).to_list(10)
+    budgets = await db.budgets.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(10)
+    week_str = now.strftime("%B %d, %Y")
+    html = generate_digest_html(user.get("name", "there"), total_spent, top_cats, bills, budgets, week_str)
+    params = {
+        "from": f"FinSight <{SENDER_EMAIL}>",
+        "to": [user["email"]],
+        "subject": f"Your FinSight Weekly Digest — {week_str}",
+        "html": html,
+    }
+    await asyncio.to_thread(resend.Emails.send, params)
+
+
+async def weekly_digest_scheduler():
+    """Background task: send weekly digest every Monday at 9am UTC."""
+    while True:
+        try:
+            now = datetime.now(timezone.utc)
+            days_to_monday = (7 - now.weekday()) % 7
+            if days_to_monday == 0 and now.hour >= 9:
+                days_to_monday = 7
+            next_run = (now + timedelta(days=days_to_monday)).replace(hour=9, minute=0, second=0, microsecond=0)
+            wait_secs = (next_run - now).total_seconds()
+            logger.info(f"Weekly digest next run in {wait_secs/3600:.1f}h at {next_run}")
+            await asyncio.sleep(wait_secs)
+            users = await db.users.find({"notifications.weekly_report": True}, {"_id": 0}).to_list(5000)
+            logger.info(f"Sending weekly digest to {len(users)} users")
+            for u in users:
+                try:
+                    await send_digest_for_user(u)
+                    logger.info(f"Digest sent to {u['email']}")
+                except Exception as e:
+                    logger.error(f"Digest failed for {u['email']}: {e}")
+        except Exception as e:
+            logger.error(f"Weekly digest scheduler error: {e}")
+            await asyncio.sleep(3600)
+
+
+# ─── EMAIL ROUTES ───────────────────────────────────────────────────────────────
+
+@api_router.post("/email/digest")
+async def send_email_digest(user: dict = Depends(get_current_user)):
+    if not RESEND_API_KEY:
+        raise HTTPException(503, "Email service not configured")
+    try:
+        await send_digest_for_user(user)
+        return {"success": True, "message": f"Weekly digest sent to {user['email']}"}
+    except Exception as e:
+        logger.error(f"Email digest error: {e}")
+        raise HTTPException(500, f"Failed to send digest: {str(e)}")
+
+
 
 @api_router.post("/auth/session")
 async def create_session(request: Request, response: Response):
@@ -871,6 +1007,7 @@ async def startup():
     await db.transactions.create_index([("user_id", 1), ("date", -1)])
     await db.bills.create_index([("user_id", 1), ("due_date", 1)])
     await db.chat_messages.create_index([("user_id", 1), ("timestamp", 1)])
+    asyncio.create_task(weekly_digest_scheduler())
     logger.info("FinSight backend started")
 
 @app.on_event("shutdown")

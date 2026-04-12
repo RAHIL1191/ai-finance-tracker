@@ -1,16 +1,84 @@
-import { View, Text, TouchableOpacity, StyleSheet, Platform, Image } from 'react-native';
+import { useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, Platform, ActivityIndicator } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
 import { Ionicons } from '@expo/vector-icons';
+import * as WebBrowser from 'expo-web-browser';
+
+// Required to properly finish sessions on Android
+WebBrowser.maybeCompleteAuthSession();
 
 export default function LoginScreen() {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
+  const { login } = useAuth();
+  const router = useRouter();
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleGoogleLogin = () => {
-    if (typeof window !== 'undefined') {
-      // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
-      const redirectUrl = window.location.origin + '/';
-      window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+  const handleGoogleLogin = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+
+    try {
+      if (Platform.OS === 'web') {
+        // Web: full page redirect to auth provider
+        if (typeof window !== 'undefined' && window.location) {
+          const redirectUrl = window.location.origin + '/';
+          // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
+          window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+        }
+        return; // Page will navigate away — don't setLoading(false)
+      }
+
+      // Native (Expo Go / iOS / Android): use in-app browser session
+      const baseUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+      const redirectUrl = `${baseUrl}/`;
+      const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+
+      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl, {
+        showInRecents: true,
+      });
+
+      if (result.type === 'success') {
+        const url = result.url;
+        let sessionId: string | null = null;
+
+        // Parse session_id from hash fragment (#session_id=xxx)
+        const hashIdx = url.indexOf('#');
+        if (hashIdx !== -1) {
+          const params = new URLSearchParams(url.substring(hashIdx + 1));
+          sessionId = params.get('session_id');
+        }
+        // Fallback: check query string (?session_id=xxx)
+        if (!sessionId) {
+          try {
+            const urlObj = new URL(url);
+            sessionId = urlObj.searchParams.get('session_id');
+          } catch {}
+        }
+
+        if (sessionId) {
+          const success = await login(sessionId);
+          if (success) {
+            router.replace('/(tabs)/dashboard');
+            return;
+          } else {
+            setErrorMsg('Authentication failed. Please try again.');
+          }
+        } else {
+          setErrorMsg('Session not received. Please try again.');
+        }
+      } else if (result.type === 'cancel') {
+        // User closed the browser — no error needed, just stop loading
+      } else {
+        setErrorMsg('Sign-in was dismissed. Please try again.');
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Something went wrong. Please try again.');
     }
+
+    setLoading(false);
   };
 
   return (
@@ -42,15 +110,30 @@ export default function LoginScreen() {
           ))}
         </View>
 
+        {/* Error message */}
+        {errorMsg ? (
+          <View style={[styles.errorBox, { backgroundColor: '#FEF2F2', borderColor: '#EF4444' }]}>
+            <Ionicons name="alert-circle" size={16} color="#EF4444" />
+            <Text style={styles.errorText}>{errorMsg}</Text>
+          </View>
+        ) : null}
+
         {/* Google Button */}
         <TouchableOpacity
           testID="google-login-button"
-          style={[styles.googleBtn, { backgroundColor: colors.primary }]}
+          style={[styles.googleBtn, { backgroundColor: loading ? colors.primaryLight : colors.primary }]}
           onPress={handleGoogleLogin}
           activeOpacity={0.85}
+          disabled={loading}
         >
-          <Ionicons name="logo-google" size={20} color="#fff" style={styles.googleIcon} />
-          <Text style={styles.googleBtnText}>Continue with Google</Text>
+          {loading ? (
+            <ActivityIndicator color="#fff" size="small" />
+          ) : (
+            <>
+              <Ionicons name="logo-google" size={20} color="#fff" style={styles.googleIcon} />
+              <Text style={styles.googleBtnText}>Continue with Google</Text>
+            </>
+          )}
         </TouchableOpacity>
 
         <Text style={[styles.terms, { color: colors.textTertiary }]}>
@@ -79,9 +162,14 @@ const styles = StyleSheet.create({
   featureText: { fontSize: 15, fontWeight: '500', flex: 1 },
   googleBtn: {
     width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    borderRadius: 12, paddingVertical: 16, gap: 10, marginBottom: 16,
+    borderRadius: 12, paddingVertical: 16, gap: 10, marginBottom: 16, minHeight: 54,
   },
   googleIcon: {},
   googleBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   terms: { fontSize: 12, textAlign: 'center', lineHeight: 18 },
+  errorBox: {
+    width: '100%', flexDirection: 'row', alignItems: 'center', gap: 8,
+    borderRadius: 10, borderWidth: 1, padding: 12, marginBottom: 12,
+  },
+  errorText: { color: '#EF4444', fontSize: 13, flex: 1 },
 });

@@ -1,7 +1,29 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 const BASE_URL = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+const SESSION_KEY = '@finsight_session_token';
+
+export async function setSessionToken(token: string | null): Promise<void> {
+  try {
+    if (token) {
+      await AsyncStorage.setItem(SESSION_KEY, token);
+    } else {
+      await AsyncStorage.removeItem(SESSION_KEY);
+    }
+  } catch {}
+}
+
+export async function getSessionToken(): Promise<string | null> {
+  try {
+    return await AsyncStorage.getItem(SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
 
 async function request(path: string, options: RequestInit = {}, retries = 2): Promise<any> {
   const url = `${BASE_URL}${path}`;
+  const token = await getSessionToken();
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const response = await fetch(url, {
@@ -9,6 +31,7 @@ async function request(path: string, options: RequestInit = {}, retries = 2): Pr
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
           ...options.headers,
         },
       });

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { apiGet, apiPost } from '../utils/api';
+import { apiGet, apiPost, setSessionToken, getSessionToken } from '../utils/api';
 
 interface User {
   user_id: string;
@@ -34,34 +34,48 @@ const AuthContext = createContext<AuthContextType>({
   logout: async () => {}, updateUser: () => {},
 });
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
+interface AuthProviderProps {
+  children: React.ReactNode;
+  pendingSessionId?: string | null;
+}
+
+export function AuthProvider({ children, pendingSessionId }: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
   const checkAuth = useCallback(async () => {
     try {
+      const token = await getSessionToken();
+      if (!token) {
+        setUser(null);
+        setLoading(false);
+        return;
+      }
       const data = await apiGet('/api/auth/me');
       setUser(data);
     } catch {
       setUser(null);
+      await setSessionToken(null);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
-    if (typeof window !== 'undefined' && window.location.hash?.includes('session_id=')) {
+    // If there's a pending session_id from OAuth redirect, skip checkAuth.
+    // AuthCallbackHandler in _layout.tsx will call login() with the session_id.
+    if (pendingSessionId) {
       setLoading(false);
       return;
     }
     checkAuth();
-  }, [checkAuth]);
+  }, [checkAuth, pendingSessionId]);
 
   const login = async (sessionId: string): Promise<boolean> => {
     try {
       const data = await apiPost('/api/auth/session', { session_id: sessionId });
-      if (data.user) {
+      if (data.user && data.session_token) {
+        await setSessionToken(data.session_token);
         setUser(data.user);
         return true;
       }
@@ -76,6 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await apiPost('/api/auth/logout', {});
     } catch {}
+    await setSessionToken(null);
     setUser(null);
   };
 
