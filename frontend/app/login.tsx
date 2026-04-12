@@ -5,8 +5,9 @@ import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
 
-// Required to properly finish sessions on Android
+// Required to properly finish auth sessions on Android
 WebBrowser.maybeCompleteAuthSession();
 
 export default function LoginScreen() {
@@ -22,29 +23,39 @@ export default function LoginScreen() {
 
     try {
       if (Platform.OS === 'web') {
-        // Web: full page redirect to auth provider
+        // Web: full page redirect — ASWebAuthenticationSession not needed
         if (typeof window !== 'undefined' && window.location) {
           const redirectUrl = window.location.origin + '/';
           // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
           window.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
         }
-        return; // Page will navigate away — don't setLoading(false)
+        return; // Page navigates away — loading stays true intentionally
       }
 
-      // Native (Expo Go / iOS / Android): use in-app browser session
-      const baseUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
-      const redirectUrl = `${baseUrl}/`;
+      // Native (Expo Go / standalone): MUST use a custom URL scheme so that
+      // ASWebAuthenticationSession (iOS) / Chrome Custom Tabs (Android) can
+      // intercept the redirect and close the browser automatically.
+      // Linking.createURL('/') returns:
+      //   Expo Go  → exp://cashflow-preview-5.preview.emergentagent.com/
+      //   Standalone → frontend:// (scheme from app.json)
+      const redirectUrl = Linking.createURL('/');
       const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
 
-      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl, {
-        showInRecents: true,
-      });
+      console.log('[Auth] redirectUrl:', redirectUrl);
+      console.log('[Auth] authUrl:', authUrl);
+
+      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
+
+      console.log('[Auth] result type:', result.type);
+      if (result.type === 'success') {
+        console.log('[Auth] result url:', result.url);
+      }
 
       if (result.type === 'success') {
         const url = result.url;
         let sessionId: string | null = null;
 
-        // Parse session_id from hash fragment (#session_id=xxx)
+        // Primary: parse session_id from hash fragment (#session_id=xxx)
         const hashIdx = url.indexOf('#');
         if (hashIdx !== -1) {
           const params = new URLSearchParams(url.substring(hashIdx + 1));
@@ -53,28 +64,33 @@ export default function LoginScreen() {
         // Fallback: check query string (?session_id=xxx)
         if (!sessionId) {
           try {
-            const urlObj = new URL(url);
-            sessionId = urlObj.searchParams.get('session_id');
+            const qIdx = url.indexOf('?');
+            if (qIdx !== -1) {
+              const params = new URLSearchParams(url.substring(qIdx + 1));
+              sessionId = params.get('session_id');
+            }
           } catch {}
         }
+
+        console.log('[Auth] sessionId found:', !!sessionId);
 
         if (sessionId) {
           const success = await login(sessionId);
           if (success) {
             router.replace('/(tabs)/dashboard');
             return;
-          } else {
-            setErrorMsg('Authentication failed. Please try again.');
           }
+          setErrorMsg('Authentication failed. Please try again.');
         } else {
           setErrorMsg('Session not received. Please try again.');
         }
       } else if (result.type === 'cancel') {
-        // User closed the browser — no error needed, just stop loading
+        // User closed the browser — no error shown
       } else {
         setErrorMsg('Sign-in was dismissed. Please try again.');
       }
     } catch (e: any) {
+      console.error('[Auth] error:', e);
       setErrorMsg(e?.message || 'Something went wrong. Please try again.');
     }
 

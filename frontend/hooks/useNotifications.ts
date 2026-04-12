@@ -1,6 +1,25 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+
+// expo-notifications was removed from Expo Go in SDK 53. 
+// We dynamically import it and fall back gracefully so in-app alerts still work.
+let Notifications: typeof import('expo-notifications') | null = null;
+let notificationsSupported = false;
+try {
+  Notifications = require('expo-notifications');
+  if (Platform.OS !== 'web') {
+    Notifications?.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
+    });
+    notificationsSupported = true;
+  }
+} catch {
+  notificationsSupported = false;
+}
 
 export interface InAppNotification {
   id: string;
@@ -10,15 +29,6 @@ export interface InAppNotification {
   billId?: string;
 }
 
-// Configure notification handler (show alerts + play sounds)
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
-
 export function useNotifications() {
   const [permissionStatus, setPermissionStatus] = useState<string>('undetermined');
   const [inAppNotifs, setInAppNotifs] = useState<InAppNotification[]>([]);
@@ -26,64 +36,57 @@ export function useNotifications() {
 
   const requestPermissions = useCallback(async () => {
     if (Platform.OS === 'web') {
-      // Web push notifications via Notification API
       if ('Notification' in window) {
         try {
-          const result = await Notification.requestPermission();
+          const result = await (window.Notification as any).requestPermission();
           setPermissionStatus(result);
           return result === 'granted';
-        } catch {
-          return false;
-        }
+        } catch { return false; }
       }
       return false;
     }
-    // Native
-    const { status: existingStatus } = await Notifications.getPermissionsAsync();
-    if (existingStatus === 'granted') {
-      setPermissionStatus('granted');
-      return true;
-    }
-    const { status } = await Notifications.requestPermissionsAsync();
-    setPermissionStatus(status);
-    return status === 'granted';
+    if (!notificationsSupported || !Notifications) return false;
+    try {
+      const { status: existingStatus } = await Notifications.getPermissionsAsync();
+      if (existingStatus === 'granted') { setPermissionStatus('granted'); return true; }
+      const { status } = await Notifications.requestPermissionsAsync();
+      setPermissionStatus(status);
+      return status === 'granted';
+    } catch { return false; }
   }, []);
 
   useEffect(() => {
-    // Check current permission status
     if (Platform.OS === 'web') {
-      if ('Notification' in window) {
-        setPermissionStatus(Notification.permission);
-      }
-    } else {
-      Notifications.getPermissionsAsync().then(({ status }) => setPermissionStatus(status));
+      if ('Notification' in window) setPermissionStatus((window.Notification as any).permission);
+    } else if (notificationsSupported && Notifications) {
+      try {
+        Notifications.getPermissionsAsync().then(({ status }) => setPermissionStatus(status)).catch(() => {});
+        notifListener.current = Notifications.addNotificationReceivedListener(notification => {
+          const { title, body } = notification.request.content;
+          addInAppNotif({
+            id: notification.request.identifier,
+            title: title || 'FinSight',
+            body: body || '',
+            type: 'info',
+          });
+        });
+      } catch {}
     }
-    // Listen for received notifications (in-app)
-    notifListener.current = Notifications.addNotificationReceivedListener(notification => {
-      const { title, body } = notification.request.content;
-      addInAppNotif({
-        id: notification.request.identifier,
-        title: title || 'FinSight',
-        body: body || '',
-        type: 'info',
-      });
-    });
     return () => {
-      if (notifListener.current) Notifications.removeNotificationSubscription(notifListener.current);
+      if (notifListener.current && Notifications) {
+        try { Notifications.removeNotificationSubscription(notifListener.current); } catch {}
+      }
     };
   }, []);
 
   const addInAppNotif = (notif: InAppNotification) => {
-    setInAppNotifs(prev => [notif, ...prev.slice(0, 4)]); // max 5
-    // Auto-dismiss after 5 seconds
+    setInAppNotifs(prev => [notif, ...prev.slice(0, 4)]);
     setTimeout(() => {
       setInAppNotifs(prev => prev.filter(n => n.id !== notif.id));
     }, 5000);
   };
 
-  const dismissNotif = (id: string) => {
-    setInAppNotifs(prev => prev.filter(n => n.id !== id));
-  };
+  const dismissNotif = (id: string) => setInAppNotifs(prev => prev.filter(n => n.id !== id));
 
   const scheduleBillNotification = useCallback(async (
     billName: string,
@@ -94,13 +97,11 @@ export function useNotifications() {
   ) => {
     const due = new Date(dueDate);
     const now = new Date();
-    const scheduled: string[] = [];
 
     for (const daysBefore of daysBeforeOptions) {
       const triggerDate = new Date(due);
       triggerDate.setDate(triggerDate.getDate() - daysBefore);
-      triggerDate.setHours(9, 0, 0, 0); // 9am
-
+      triggerDate.setHours(9, 0, 0, 0);
       if (triggerDate <= now) continue;
 
       const title = daysBefore === 0
@@ -108,29 +109,25 @@ export function useNotifications() {
         : `📅 Bill Due in ${daysBefore} Day${daysBefore !== 1 ? 's' : ''}`;
       const body = `${billName} — $${amount.toFixed(2)} CAD due ${daysBefore === 0 ? 'today' : `on ${dueDate}`}`;
 
-      if (Platform.OS === 'web' && 'Notification' in window && Notification.permission === 'granted') {
-        // Schedule via setTimeout for web (browser notifications)
+      if (Platform.OS === 'web' && 'Notification' in window && (window.Notification as any).permission === 'granted') {
         const delay = triggerDate.getTime() - now.getTime();
-        if (delay < 7 * 24 * 60 * 60 * 1000) { // only schedule within 7 days for web
-          const timerId = window.setTimeout(() => {
-            new Notification(title, { body, icon: '/favicon.ico', tag: `bill-${billId}-${daysBefore}` });
+        if (delay < 7 * 24 * 60 * 60 * 1000) {
+          window.setTimeout(() => {
+            try { new (window.Notification as any)(title, { body, tag: `bill-${billId}-${daysBefore}` }); } catch {}
             addInAppNotif({ id: `${billId}-${daysBefore}`, title, body, type: daysBefore === 0 ? 'warning' : 'info', billId });
           }, delay);
-          scheduled.push(`timer-${timerId}`);
         }
-      } else if (Platform.OS !== 'web') {
-        // Native push notification
+      } else if (Platform.OS !== 'web' && notificationsSupported && Notifications) {
         try {
-          const notifId = await Notifications.scheduleNotificationAsync({
-            content: { title, body, data: { billId, daysBeforedue: daysBefore } },
-            trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: triggerDate },
+          await Notifications.scheduleNotificationAsync({
+            content: { title, body, data: { billId, daysBefore } },
+            trigger: { type: (Notifications as any).SchedulableTriggerInputTypes.DATE, date: triggerDate },
           });
-          scheduled.push(notifId);
         } catch {}
       }
     }
 
-    // Also add an immediate in-app alert if due within 3 days
+    // Show immediate in-app banner if due within 3 days
     const daysUntilDue = Math.ceil((due.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
     if (daysUntilDue <= 3 && daysUntilDue >= 0) {
       addInAppNotif({
@@ -141,19 +138,18 @@ export function useNotifications() {
         billId,
       });
     }
-
-    return scheduled;
   }, []);
 
   const cancelBillNotification = useCallback(async (billId: string) => {
-    if (Platform.OS !== 'web') {
-      const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-      for (const n of scheduled) {
-        const data = n.content.data as any;
-        if (data?.billId === billId) {
-          await Notifications.cancelScheduledNotificationAsync(n.identifier);
+    if (Platform.OS !== 'web' && notificationsSupported && Notifications) {
+      try {
+        const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+        for (const n of scheduled) {
+          if ((n.content.data as any)?.billId === billId) {
+            await Notifications.cancelScheduledNotificationAsync(n.identifier);
+          }
         }
-      }
+      } catch {}
     }
   }, []);
 
@@ -161,13 +157,5 @@ export function useNotifications() {
     addInAppNotif({ id: `alert-${Date.now()}`, title, body, type });
   }, []);
 
-  return {
-    permissionStatus,
-    requestPermissions,
-    inAppNotifs,
-    dismissNotif,
-    scheduleBillNotification,
-    cancelBillNotification,
-    showInAppAlert,
-  };
+  return { permissionStatus, requestPermissions, inAppNotifs, dismissNotif, scheduleBillNotification, cancelBillNotification, showInAppAlert };
 }
