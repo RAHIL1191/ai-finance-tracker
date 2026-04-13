@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+*.log
+.env
+*.db
+
+# Backend runtime
+backend/startup_error.txt
+backend/backend.log
+backend/data.db
+
+# Node / Expo / React Native
+node_modules/
+.expo/
+frontend/.metro-cache/
+frontend/.metro/
+*.orig.*
+web-build/
+dist/
+
+# IDE
+.vscode/settings.json
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Sensitive
+qr_expo.png
+.gitconfig
+*.pem
+*.key

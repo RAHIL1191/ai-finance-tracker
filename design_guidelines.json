@@ -1,0 +1,135 @@
+{
+  "theme": {
+    "archetype": "4 (Swiss & High-Contrast / Modern SaaS)",
+    "mode": "Light/Dark Toggle Support",
+    "primary_color": "#2563eb"
+  },
+  "colors": {
+    "light": {
+      "background": "#F8FAFC",
+      "surface": "#FFFFFF",
+      "primary": "#2563eb",
+      "primary_active": "#1d4ed8",
+      "text_primary": "#0F172A",
+      "text_secondary": "#64748B",
+      "border": "#E2E8F0",
+      "success": "#10B981",
+      "danger": "#EF4444",
+      "warning": "#F59E0B",
+      "chart_ring": ["#2563eb", "#38bdf8", "#818cf8", "#c084fc", "#94a3b8"]
+    },
+    "dark": {
+      "background": "#0B0F19",
+      "surface": "#151E2E",
+      "primary": "#3b82f6",
+      "primary_active": "#60a5fa",
+      "text_primary": "#F8FAFC",
+      "text_secondary": "#94A3B8",
+      "border": "#1E293B",
+      "success": "#34D399",
+      "danger": "#F87171",
+      "warning": "#FBBF24",
+      "chart_ring": ["#3b82f6", "#7dd3fc", "#a5b4fc", "#d8b4fe", "#475569"]
+    }
+  },
+  "typography": {
+    "fontFamily": "System",
+    "sizes": {
+      "xs": 12,
+      "sm": 14,
+      "base": 16,
+      "lg": 18,
+      "xl": 20,
+      "h3": 24,
+      "h2": 30,
+      "h1": 36,
+      "hero": 48
+    },
+    "weights": {
+      "regular": "400",
+      "medium": "500",
+      "semibold": "600",
+      "bold": "700",
+      "black": "900"
+    },
+    "styles": {
+      "h1": { "fontSize": 36, "fontWeight": "700", "letterSpacing": -0.8 },
+      "h2": { "fontSize": 30, "fontWeight": "700", "letterSpacing": -0.5 },
+      "h3": { "fontSize": 24, "fontWeight": "600", "letterSpacing": -0.3 },
+      "body": { "fontSize": 16, "fontWeight": "400", "letterSpacing": 0.2 },
+      "label": { "fontSize": 12, "fontWeight": "600", "letterSpacing": 1.0, "textTransform": "uppercase" }
+    }
+  },
+  "spacing": {
+    "2": 8,
+    "3": 12,
+    "4": 16,
+    "5": 20,
+    "6": 24,
+    "8": 32,
+    "10": 40,
+    "12": 48
+  },
+  "borderRadius": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "full": 9999
+  },
+  "components": {
+    "cards": {
+      "style": "Flat with 1px subtle border. No heavy drop shadows. Internal padding should be generous (min spacing 4 or 6).",
+      "light": { "backgroundColor": "#FFFFFF", "borderColor": "#E2E8F0", "borderWidth": 1, "borderRadius": 16 },
+      "dark": { "backgroundColor": "#151E2E", "borderColor": "#1E293B", "borderWidth": 1, "borderRadius": 16 }
+    },
+    "buttons": {
+      "primary": { "backgroundColor": "primary", "borderRadius": 12, "paddingVertical": 16, "paddingHorizontal": 24, "alignItems": "center", "justifyContent": "center" },
+      "secondary": { "backgroundColor": "transparent", "borderColor": "border", "borderWidth": 1, "borderRadius": 12, "paddingVertical": 16, "paddingHorizontal": 24 },
+      "text": { "color": "#FFFFFF", "fontWeight": "600", "fontSize": 16 }
+    },
+    "inputs": {
+      "style": "Large touch targets (min height 48px). Background color distinct from page background. Subtle border on focus.",
+      "padding": 16,
+      "borderRadius": 12,
+      "borderWidth": 1
+    },
+    "bottom_tabs": {
+      "style": "Clean, minimalist. Icons only or icons + tiny text. Active color is primary, inactive is text_secondary. Background matches surface color.",
+      "height": 65,
+      "paddingBottom": 10
+    },
+    "badges": {
+      "style": "Small, rounded-full pills for status (e.g. Paid, Pending).",
+      "paddingVertical": 4,
+      "paddingHorizontal": 8,
+      "borderRadius": 9999
+    }
+  },
+  "layout": {
+    "screen_padding": 16,
+    "safe_area_behavior": "Always use SafeAreaView for top-level screens to avoid notches.",
+    "scroll_behavior": "Use ScrollView for dashboard and forms. Use FlatList for transactions and bills."
+  },
+  "images": {
+    "avatars": [
+      {
+        "url": "https://images.unsplash.com/photo-1609371497456-3a55a205d5eb?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzJ8MHwxfHNlYXJjaHwxfHxwcm9mZXNzaW9uYWwlMjBoZWFkc2hvdCUyMGF2YXRhcnxlbnwwfHx8fDE3NzU5Njc1MjV8MA&ixlib=rb-4.1.0&q=85",
+        "category": "user_avatar",
+        "description": "Professional headshot for profile screen"
+      },
+      {
+        "url": "https://images.pexels.com/photos/262391/pexels-photo-262391.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "category": "user_avatar_alt",
+        "description": "Alternative professional headshot for connections or contacts"
+      }
+    ]
+  },
+  "instructions_to_main_agent": {
+    "styling": "Use StyleSheet.create() exclusively. Do not use standard web CSS or Tailwind classes. Implement a theme context or custom hooks to handle dark/light mode toggle. All colors should reference the active theme.",
+    "icons": "Use @expo/vector-icons (e.g., LucideIcons, Feather, or Ionicons) for UI elements.",
+    "testing": "Add data-testid to all interactive elements, e.g., <TouchableOpacity testID='login-button'>.",
+    "charts": "Since this is React Native, integrate a RN-compatible charting library (e.g., react-native-chart-kit, react-native-svg, or victory-native) for the Net Worth line chart, Spending ring chart, and Portfolio pie chart.",
+    "forms": "Use React Native TextInput. Ensure keyboardType is appropriate (e.g., 'numeric' for amounts) and implement KeyboardAvoidingView where necessary.",
+    "navigation": "Use expo-router for file-based routing with a (tabs) layout for the main app and stack layout for modals/auth."
+  }
+}
